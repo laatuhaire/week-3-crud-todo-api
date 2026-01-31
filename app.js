@@ -5,6 +5,8 @@ const cors = require('cors');
 const logRequest = require('./middlewares/logger');
 const { validateCreateTodo, validatePatchTodo } = require('./middlewares/validator');
 const errorHandler = require('./middlewares/errorHandler');
+const connectDB = require('./database/db');
+const Todo = require('./modules/todomodel');
 
 const app = express();
 
@@ -12,102 +14,124 @@ app.use(express.json());
 app.use(cors());
 app.use(logRequest);
 
-// In-memory database
-let todos = [
-    { id: 1, task: 'Learn Node.js', completed: true },
-    { id: 2, task: 'Build a CRUD API', completed: false }
-];
+// CONNECT DATABASE
+(async () => {
+    try {
+        await connectDB();
+        console.log('Database connected');
+    } catch (err) {
+        console.error('DB connection failed:', err);
+        process.exit(1);
+    }
+})();
 
-// GET ALL
-app.get('/todos', (req, res) => {
-    res.status(200).json(todos);
+// GET ALL TODOS
+app.get('/todos', async (req, res, next) => {
+    try {
+        const todos = await Todo.find();
+        res.status(200).json(todos);
+    } catch (error) {
+        next(error);
+    }
 });
 
-// GET COMPLETED
-app.get('/todos/completed', (req, res, next) => {
+app.get('/todos', async (req, res, next) => {
     try {
-        const completed = todos.filter(t => t.completed);
+        const filter = {};
+
+        if (req.query.completed !== undefined) {
+            filter.completed = req.query.completed === 'true';
+        }
+
+        const todos = await Todo.find(filter);
+        res.status(200).json(todos);
+    } catch (err) {
+        next(err);
+    }
+});
+
+
+// GET COMPLETED TODOS
+app.get('/todos/completed', async (req, res, next) => {
+    try {
+        const completed = await Todo.find({ completed: true });
         res.status(200).json(completed);
-    } catch (err) {
-        next(err);
+    } catch (error) {
+        next(error);
     }
 });
 
-// GET ACTIVE
-app.get('/todos/active', (req, res) => {
-    const active = todos.filter(t => !t.completed);
-    res.status(200).json(active);
+// GET ACTIVE TODOS
+app.get('/todos/active', async (req, res, next) => {
+    try {
+        const active = await Todo.find({ completed: false });
+        res.status(200).json(active);
+    } catch (error) {
+        next(error);
+    }
 });
 
-// GET ONE
-app.get('/todos/:id', (req, res, next) => {
+// GET ONE TODO
+app.get('/todos/:id', async (req, res, next) => {
     try {
-        const id = parseInt(req.params.id);
-        if (isNaN(id)) throw new Error('Invalid ID');
-
-        const todo = todos.find(t => t.id === id);
+        const todo = await Todo.findById(req.params.id);
         if (!todo) {
             return res.status(404).json({ message: 'Todo not found' });
         }
-
         res.status(200).json(todo);
-    } catch (err) {
-        next(err);
+    } catch (error) {
+        next(error);
     }
 });
 
-// POST (create) — task required, min 3 chars
-app.post('/todos', validateCreateTodo, (req, res, next) => {
+// CREATE TODO
+app.post('/todos', validateCreateTodo, async (req, res, next) => {
     try {
-        const newTodo = {
-            id: todos.length + 1,
-            task: req.body.task,
-            completed: false
-        };
-
-        todos.push(newTodo);
+        const { task, completed } = req.body;
+        const newTodo = new Todo({ task, completed });
+        await newTodo.save();
         res.status(201).json(newTodo);
-    } catch (err) {
-        next(err);
+    } catch (error) {
+        next(error);
     }
 });
 
-// PATCH — ONLY allow completed → false
-app.patch('/todos/:id', validatePatchTodo, (req, res, next) => {
+// PATCH TODO (ONLY completed → false)
+app.patch('/todos/:id', validatePatchTodo, async (req, res, next) => {
     try {
-        const id = parseInt(req.params.id);
-        const todo = todos.find(t => t.id === id);
+        const todo = await Todo.findByIdAndUpdate(
+            req.params.id,
+            { completed: false },
+            { new: true }
+        );
 
         if (!todo) {
             return res.status(404).json({ message: 'Todo not found' });
         }
 
-        todo.completed = false;
         res.status(200).json(todo);
-    } catch (err) {
-        next(err);
+    } catch (error) {
+        next(error);
     }
 });
 
-// DELETE
-app.delete('/todos/:id', (req, res, next) => {
+// DELETE TODO
+app.delete('/todos/:id', async (req, res, next) => {
     try {
-        const id = parseInt(req.params.id);
-        const lengthBefore = todos.length;
+        const deleted = await Todo.findByIdAndDelete(req.params.id);
 
-        todos = todos.filter(t => t.id !== id);
-
-        if (todos.length === lengthBefore) {
+        if (!deleted) {
             return res.status(404).json({ error: 'Not found' });
         }
 
-        res.status(204).send();
+        res.status(204).send(); 
     } catch (err) {
-        next(err);
+        next(err); // sends the error to your global error handler
     }
 });
 
-// Global error handler (MUST be last)
+
+// GLOBAL ERROR HANDLER (MUST BE LAST)
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 4000;
